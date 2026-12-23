@@ -345,6 +345,20 @@ header#hd, .lang-label{ color:var(--on-brand); }
    丸の大きさは前と同じ(.38em × 1.5 = .57em ≒ .46em × 1.25)にして、真ん中の漢字に重ならないようにする */
 #scr-list .kanji-btn.done::after{ font-size:.46em; width:1.25em; height:1.25em; }
 
+/* 110〜112・109: れんしゅうする字の ★(左上。きょうの ✓ は右上)・お手本を けして 書く */
+.kanji-btn.mine{ position:relative; border-style:double; border-width:5px; border-color:var(--brand); }
+.kanji-btn.mine::before{ content:"★"; position:absolute; top:0; left:2px; font-size:.42em; line-height:1.2; color:var(--brand-ink); }
+.mine-box .btn{ margin:0 0 10px; }
+.mine-end{ margin:0 0 12px; }
+.find-results{ margin-top:0; }
+.trace-char.mem-hide{ visibility:hidden; }
+.trace-stage.trace-mem .trace-svg{ visibility:hidden; }
+.trace-stage.trace-mem .trace-svg .st-dot{ display:none; }
+/* かさねて 見る: お手本を ゆびの線の上に、細くて濃い線で */
+.trace-stage.trace-mem.trace-over .trace-svg{ visibility:visible; z-index:2; pointer-events:none; }
+.trace-stage.trace-mem.trace-over .trace-svg path{ stroke:#1a1a1a; stroke-width:2.5; }
+.mem-row .btn{ flex:1 1 9em; }
+
 /* はじめての つかいかた(app.js openGuide・2026-09-30)。🔴この節はファイルの最後に置く(patch_guide.js がここから最後までを写す)。
    ほかの重ねた画面より上・確かめの窓より下。ボタンは下に固定した帯(地の色つき=長いページでも本文が透けない) */
 .ov.guide-ov{ z-index:350; padding-bottom:calc(128px + env(safe-area-inset-bottom)); }

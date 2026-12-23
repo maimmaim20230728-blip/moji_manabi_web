@@ -6,9 +6,13 @@
    ・SVG(viewBox 0 0 109 109・KanjiVG座標)に全画を薄い線で描き、いまの画だけ stroke-dasharray のアニメで1画ずつ動かす
    ・その上に canvas を重ねて ゆびで なぞれる(判定はしない。「つぎの画」で進む)
    ・読み上げ = api.speak(画面の順に 音、訓 を続けて読む。例「サン、やま」。読みが無ければ字そのもの。日本語 ja-JP)
-   ・「できた」= moji.today に字を入れるだけ(点数・累計・達成率・失敗音なし) */
+   ・「できた」= moji.today に字を入れるだけ(点数・累計・達成率・失敗音なし)
+   ・はじめから ぜんぶ 見る(110): 1画めから順に自動で進む。よみあげの はやさ「ゆっくり」のときは ゆっくり。動きを減らす設定では 1画ずつ 静止で出す
+   ・お手本を けして 書く(111): 字とお手本を隠して書き、「かさねて 見る」で線の上に重ねる(採点しない)
+   ・れんしゅうする字(112)から開いたとき(moji.from='mine')は、「つぎの字へ」が 選んだ順に進む */
 (function(){
   var NS = 'http://www.w3.org/2000/svg';
+  var playTimer = 0;   /* 「はじめから ぜんぶ 見る」の次の画まで(画面をまたいで1本だけ) */
 
   function todayKey(){
     var d = new Date();
@@ -49,6 +53,7 @@
   window.SCREENS.register('trace', {
     render: function(c, api){
       var T = api.T;
+      clearTimeout(playTimer); playTimer = 0;
       c.appendChild(api.el('h1', 'scr-title', T('screen.trace.title')));
 
       var code = api.load('cur', null);
@@ -64,7 +69,8 @@
 
       /* ---- 字と読み ---- */
       var head = api.el('div', 'trace-head');
-      head.appendChild(api.el('div', 'trace-char', k.char));
+      var bigChar = api.el('div', 'trace-char', k.char);
+      head.appendChild(bigChar);
       var rd = api.el('div', 'trace-readings');
       var sep = T('screen.trace.sep');   // ja/zh は全角「：」、ほかは「: 」(fr は「 : 」)
       rd.appendChild(api.el('div', 'reading', T('screen.trace.on') + sep + (k.on || T('screen.trace.none'))));
@@ -113,7 +119,8 @@
       cv.style.touchAction = 'none';
       stage.appendChild(cv);
       c.appendChild(stage);
-      c.appendChild(api.el('p', 'hint', T('screen.trace.how')));
+      var how = api.el('p', 'hint', T('screen.trace.how'));
+      c.appendChild(how);
 
       /* ---- canvas(ゆびの線) ---- */
       var ctx = null, drawing = null, cvSize = 0;
@@ -157,9 +164,14 @@
       cv.addEventListener('pointerleave', endDraw);
 
       /* ---- お手本の表示と1画アニメ ---- */
+      var playing = false;
+      function calmMotion(){ try{ return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }catch(_){ return false; } }
+      /* 続けて見るときの 1画の秒数。はやさの設定(よみあげの はやさ)が「ゆっくり」なら ゆっくり */
+      function playSec(){ return api.getExtra('speakRate', 0) === 1 ? 2 : 1.3; }
       function animateCurrent(){
         var p = paths[idx];
         if(!p) return;
+        var sec = playing ? playSec() : 1.3;
         try{
           if(typeof p.getTotalLength !== 'function') return;
           var L = p.getTotalLength();
@@ -171,9 +183,10 @@
             dot.setAttribute('cx', String(pt.x)); dot.setAttribute('cy', String(pt.y));
             dot.style.display = '';
           }
+          if(playing && calmMotion()){ p.style.strokeDasharray = ''; p.style.strokeDashoffset = ''; return; }   /* 動きを減らす設定: 静止で */
           p.getBoundingClientRect();   // 反映を確定させてから動かす
           requestAnimationFrame(function(){
-            p.style.transition = 'stroke-dashoffset 1.3s ease-out';
+            p.style.transition = 'stroke-dashoffset ' + sec + 's ease-out';
             p.style.strokeDashoffset = '0';
           });
         }catch(_){}
@@ -199,18 +212,74 @@
       var prevB = api.el('button', 'btn', BACK + ' ' + T('screen.trace.prev'));
       var nextB = api.el('button', 'btn primary', T('screen.trace.next') + ' ' + FWD);
       var doneB = api.el('button', 'btn primary', '✓ ' + T('screen.trace.done'));
-      api.Tap.bind(prevB, function(){ if(idx > 0){ idx--; paint(); } });
-      api.Tap.bind(nextB, function(){ if(idx < m - 1){ idx++; paint(); } });
+      api.Tap.bind(prevB, function(){ stopPlay(); if(idx > 0){ idx--; paint(); } });
+      api.Tap.bind(nextB, function(){ stopPlay(); if(idx < m - 1){ idx++; paint(); } });
       row1.appendChild(prevB); row1.appendChild(nextB); row1.appendChild(doneB);
       c.appendChild(row1);
 
       var row2 = api.el('div', 'btn-row');
       var replayB = api.el('button', 'btn', T('screen.trace.replay'));
       var clearB = api.el('button', 'btn', T('screen.trace.clear'));
-      api.Tap.bind(replayB, animateCurrent);
+      api.Tap.bind(replayB, function(){ stopPlay(); animateCurrent(); });
       api.Tap.bind(clearB, function(){ clearCanvas(); stage.classList.remove('trace-ok'); });
       row2.appendChild(replayB); row2.appendChild(clearB);
       c.appendChild(row2);
+
+      /* ---- はじめから ぜんぶ 見る(110)・お手本を けして 書く(111) ---- */
+      var row3 = api.el('div', 'btn-row');
+      var playB = api.el('button', 'btn play-all', T('screen.trace.playAll'));
+      var hideB = api.el('button', 'btn hide-model', T('screen.trace.hideModel'));
+      row3.appendChild(playB); row3.appendChild(hideB);
+      c.appendChild(row3);
+      function stopPlay(){
+        clearTimeout(playTimer); playTimer = 0;
+        if(!playing) return;
+        playing = false;
+        playB.textContent = T('screen.trace.playAll');
+      }
+      function playStep(){
+        playTimer = setTimeout(function(){
+          if(c.classList.contains('hidden') || idx >= m - 1){ stopPlay(); return; }
+          idx++; paint(); playStep();
+        }, playSec() * 1000 + 400);
+      }
+      api.Tap.bind(playB, function(){
+        if(playing){ stopPlay(); return; }
+        playing = true;
+        playB.textContent = T('screen.trace.stop');
+        idx = 0; paint(); playStep();
+      });
+
+      var memHow = api.el('p', 'hint mem-how hidden', T('screen.trace.hidHow'));
+      c.appendChild(memHow);
+      var memRow = api.el('div', 'btn-row mem-row hidden');
+      var overB = api.el('button', 'btn primary mem-over', T('screen.trace.overlay'));
+      var memClearB = api.el('button', 'btn mem-clear', T('screen.trace.clear'));
+      var showB = api.el('button', 'btn mem-show', T('screen.trace.showModel'));
+      memRow.appendChild(overB); memRow.appendChild(memClearB); memRow.appendChild(showB);
+      c.appendChild(memRow);
+      function setMemory(on){
+        stopPlay();
+        clearCanvas();
+        stage.classList.remove('trace-ok'); stage.classList.remove('trace-over');
+        stage.classList.toggle('trace-mem', on);
+        bigChar.classList.toggle('mem-hide', on);
+        [lbl, how, row1, row2, row3].forEach(function(e){ e.classList.toggle('hidden', on); });
+        memHow.classList.toggle('hidden', !on);
+        memRow.classList.toggle('hidden', !on);
+        doneMsg.classList.add('hidden'); after.classList.add('hidden');
+        if(!on) paint();
+      }
+      api.Tap.bind(hideB, function(){ setMemory(true); });
+      api.Tap.bind(showB, function(){ setMemory(false); });
+      api.Tap.bind(memClearB, function(){ clearCanvas(); stage.classList.remove('trace-over'); });
+      api.Tap.bind(overB, function(){
+        paths.forEach(function(p){
+          p.setAttribute('class', 'st-over');
+          p.style.transition = 'none'; p.style.strokeDasharray = ''; p.style.strokeDashoffset = '';
+        });
+        stage.classList.add('trace-over');
+      });
 
       /* できた → きょうの字に入れる(重複は入れない)。そのあと「いれました」の一文と「つぎの字へ / いちらんへ」を出す
          (トーストだと、出てきたばかりのボタンの上に重なるので、ボタンの上に一文で出す) */
@@ -220,9 +289,21 @@
       var after = api.el('div', 'btn-row hidden');
       var nextCharB = api.el('button', 'btn primary', T('screen.trace.nextChar') + ' ' + FWD);
       var toListB = api.el('button', 'btn', T('screen.trace.toList'));
+      /* れんしゅうする字から来たときは、その字の並び(書き順データにある字だけ) */
+      function mineSeq(){
+        var m = api.load('from', null) === 'mine' ? api.load('mine', null) : null;
+        if(!Array.isArray(m)) return [];
+        var all = window.MOJI_KANJI || [], out = [];
+        m.forEach(function(ch){
+          for(var i = 0; i < all.length; i++) if(all[i].char === ch){ if(out.indexOf(all[i]) < 0) out.push(all[i]); break; }
+        });
+        return out.indexOf(found.k) >= 0 ? out : [];
+      }
+      if(mineSeq().length) c.insertBefore(api.el('p', 'hint mine-next', T('screen.trace.mineNext')), head);
       api.Tap.bind(nextCharB, function(){
         /* 同じ年の中で次の字。年の最後の字の次は、同じ年の最初の字(% で戻る) */
-        var data = (window.MOJI_KANJI || []).filter(function(x){ return x.grade === found.k.grade; });
+        var data = mineSeq();
+        if(!data.length) data = (window.MOJI_KANJI || []).filter(function(x){ return x.grade === found.k.grade; });
         var n = data[(data.indexOf(found.k) + 1) % data.length];
         if(n){ api.save('cur', n.code); api.go('trace'); }
       });
@@ -231,6 +312,7 @@
       c.appendChild(after);
 
       api.Tap.bind(doneB, function(){
+        stopPlay();
         var t = api.load('today', null);
         if(!t || t.d !== todayKey() || !Array.isArray(t.list)) t = { d: todayKey(), list: [] };
         if(t.list.indexOf(k.char) < 0) t.list.push(k.char);
@@ -259,6 +341,7 @@
        止めないと、画面は一覧に戻っても声だけ続く(Play版は端末の読み上げなので、アプリを後ろに下げても続く)。
        何画めかは画面の中の進み具合なので、戻るでは画を戻さない(画を戻すのは「まえの画」) */
     back: function(api){
+      clearTimeout(playTimer); playTimer = 0;
       try{ if(api && typeof api.stopSpeak === 'function') api.stopSpeak(); }catch(_){}
       return false;
     }

@@ -6,6 +6,9 @@
      バックアップ(かきだす/よみこむ)はシェルが moji. のキーを丸ごと扱うので、形は変えない。読むときに 1〜6 の整数でなければ 1 にする
    ・タブの列の数は、名前が入りきる数(6 → 3 → 2 → 1)を実寸で選ぶ(言語・もじの大きさ・画面の幅で変わる)
    ・字で さがす: 字を1つ入れる(貼り付けも可・先頭の1字を使う)と、その字の なぞる画面を開く。入っていない字なら、その旨を欄の下に短く出す
+   ・読みで さがす(109): 入れたのが かな(ひらがな・カタカナ)だけなら、音・訓(送りがなの前まででも)がちょうど合う字を候補に並べる
+   ・れんしゅうする字(112): 自分で選んだ字(50字まで)を moji.mine = ['山', …](選んだ順)に残す。そこから開くと moji.from='mine' で、
+     なぞる画面の「つぎの字へ」が その順に進む
    ・タップ → 選んだ字のコードを api.save('cur') に置いて trace 画面へ(画面同士は状態を共有しないので保存経由)
    ・きょう なぞった字には小さな印(点数ではない・今日の分だけ)。進み具合の数(◯/202 など)は出さない */
 (function(){
@@ -37,6 +40,22 @@
     for(var i = 0; i < data.length; i++) if(data[i].char === ch) return data[i];
     return null;
   }
+  var MINE_MAX = 50;
+  /* れんしゅうする字: 保存の中身はそのまま残し、表示するのは書き順データにある字だけ(1回ずつ) */
+  function rawMine(api){ var m = api.load('mine', null); return Array.isArray(m) ? m : []; }
+  function mineList(api){
+    return rawMine(api).filter(function(ch, i, a){ return typeof ch === 'string' && !!findByChar(ch) && a.indexOf(ch) === i; });
+  }
+  /* カタカナは ひらがなにそろえて比べる */
+  function toHira(s){ return String(s).replace(/[ァ-ヶ]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 0x60); }); }
+  function isKana(s){ return /^[ぁ-ゖァ-ヺー]+$/.test(s); }
+  function byReading(q){
+    var want = toHira(q);
+    return (window.MOJI_KANJI || []).filter(function(k){
+      var kun = String(k.kun || '');
+      return toHira(k.on || '') === want || kun.replace(/[()（）]/g, '') === want || kun.split(/[(（]/)[0] === want;
+    });
+  }
   /* タブの名前が入りきる列の数を実寸で選ぶ(はみ出す・44px 未満なら列を減らす) */
   function fitTabs(row){
     if(!row || !row.style || typeof row.querySelectorAll !== 'function') return;
@@ -65,9 +84,44 @@
       var all = window.MOJI_KANJI || [];
       if(!all.length){ c.appendChild(api.el('p', 'empty', T('screen.list.noData'))); return; }
 
-      function openKanji(k){
+      var picking = false;   /* れんしゅうする字を えらんでいる間 */
+      function openKanji(k, fromMine){
         api.save('cur', k.code);
+        if(fromMine) api.save('from', 'mine'); else api.remove('from');
         api.go('trace');
+      }
+      function isMine(ch){ return rawMine(api).indexOf(ch) >= 0; }
+      function toggleMine(k){
+        var m = rawMine(api).slice(), i = m.indexOf(k.char);
+        if(i >= 0) m.splice(i, 1);
+        else {
+          if(mineList(api).length >= MINE_MAX){ api.toast(T('screen.list.mineFull')); return; }
+          m.push(k.char);
+        }
+        if(!api.save('mine', m)){ api.toast(T('common.storageFull')); return; }
+        paintMarks();
+      }
+      /* 一覧の字のボタン(年の一覧・さがした候補で共通) */
+      function kanjiBtn(k, done){
+        var b = api.el('button', 'kanji-btn' + (done ? ' done' : ''), k.char);
+        b.setAttribute('data-code', k.code);
+        b.setAttribute('data-char', k.char);
+        mark(b, k.char);
+        api.Tap.bind(b, function(){ if(picking) toggleMine(k); else openKanji(k); });
+        return b;
+      }
+      function mark(b, ch){
+        var on = isMine(ch);
+        b.classList.toggle('mine', on);
+        b.setAttribute('aria-label', on ? ch + ' ' + T('screen.list.mineTitle') : ch);
+        if(picking) b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        else if(b.removeAttribute) b.removeAttribute('aria-pressed');
+      }
+      function paintMarks(){
+        [results, grid].forEach(function(box){
+          var bs = box.querySelectorAll('.kanji-btn');
+          for(var i = 0; i < bs.length; i++) mark(bs[i], bs[i].getAttribute('data-char'));
+        });
       }
 
       /* ---- 字で さがす ---- */
@@ -96,13 +150,30 @@
       msg.setAttribute('aria-live', 'polite');
       find.appendChild(msg);
       c.appendChild(find);
+      var results = api.el('div', 'kanji-grid find-results hidden');
+      c.appendChild(results);
+      function showResults(list){
+        results.textContent = '';
+        list.forEach(function(k){ results.appendChild(kanjiBtn(k, todayList(api).indexOf(k.char) >= 0)); });
+        results.classList.toggle('hidden', !list.length);
+      }
 
       function search(){
+        var word = String(inp.value == null ? '' : inp.value).trim();
+        try{ if(word.normalize) word = word.normalize('NFKC'); }catch(_){}
+        showResults([]);
+        if(word && isKana(word)){
+          var hits = byReading(word);
+          msg.textContent = T(hits.length ? 'screen.list.findByReading' : 'screen.list.findNoReading').replace('{q}', word);
+          showResults(hits);
+          return;
+        }
         var ch = firstChar(inp.value);
         if(!ch){ msg.textContent = T('screen.list.findEmpty'); return; }
         var k = findByChar(ch);
         if(!k){ msg.textContent = T('screen.list.findNone').replace('{c}', ch); return; }
         msg.textContent = '';
+        if(picking){ showResults([k]); return; }
         openKanji(k);
       }
       api.Tap.bind(goB, search);
@@ -112,6 +183,43 @@
         if(e.preventDefault) e.preventDefault();
         search();
       });
+
+      /* ---- れんしゅうする字(112) ---- */
+      var mine = api.el('div', 'mine-box');
+      c.appendChild(mine);
+      var endPick = api.el('button', 'btn wide mine-end hidden', T('screen.list.minePickEnd'));
+      function setPicking(v){
+        picking = v;
+        fillMine();
+        paintMarks();
+        endPick.classList.toggle('hidden', !v);
+      }
+      api.Tap.bind(endPick, function(){ setPicking(false); try{ mine.scrollIntoView({ block:'nearest' }); }catch(_){} });
+      function fillMine(){
+        mine.textContent = '';
+        var list = mineList(api);
+        mine.appendChild(api.el('h2', 'sec-h', T('screen.list.mineTitle')));
+        /* えらんでいる間は 選んだ字をここに並べない(下の一覧が指の下で ずれないように) */
+        if(picking) mine.appendChild(api.el('p', 'hint', T('screen.list.minePickHint')));
+        else if(list.length){
+          mine.appendChild(api.el('p', 'hint', T('screen.list.mineHint')));
+          var g = api.el('div', 'kanji-grid mine-grid');
+          list.forEach(function(ch){
+            var k = findByChar(ch), b = api.el('button', 'kanji-btn mine', ch);
+            b.setAttribute('aria-label', ch);
+            api.Tap.bind(b, function(){ openKanji(k, true); });
+            g.appendChild(b);
+          });
+          mine.appendChild(g);
+          var start = api.el('button', 'btn primary wide mine-start', T('screen.list.mineStart'));
+          api.Tap.bind(start, function(){ openKanji(findByChar(list[0]), true); });
+          mine.appendChild(start);
+        }
+        var pick = api.el('button', 'btn wide mine-pick', T(picking ? 'screen.list.minePickEnd' : 'screen.list.minePick'));
+        pick.setAttribute('aria-pressed', picking ? 'true' : 'false');
+        api.Tap.bind(pick, function(){ setPicking(!picking); });
+        mine.appendChild(pick);
+      }
 
       /* ---- 年のタブ(1〜6) ---- */
       var cur = savedGrade(api);
@@ -151,14 +259,12 @@
         var frag = (typeof document.createDocumentFragment === 'function') ? document.createDocumentFragment() : grid;
         all.forEach(function(k){
           if(k.grade !== cur) return;
-          var b = api.el('button', 'kanji-btn' + (done.indexOf(k.char) >= 0 ? ' done' : ''), k.char);
-          b.setAttribute('data-code', k.code);
-          b.setAttribute('aria-label', k.char);
-          api.Tap.bind(b, function(){ openKanji(k); });
-          frag.appendChild(b);
+          frag.appendChild(kanjiBtn(k, done.indexOf(k.char) >= 0));
         });
         if(frag !== grid) grid.appendChild(frag);
       }
+      c.appendChild(endPick);
+      fillMine();
       paintTabs();
       fillGrid();
       fitTabs(row);

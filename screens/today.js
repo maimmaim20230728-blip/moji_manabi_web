@@ -35,6 +35,7 @@
         api.Tap.bind(b, function(){
           if(!code) return;
           api.save('cur', code);
+          api.remove('from');   /* れんしゅうする字の順には進まない */
           api.go('trace');
         });
         grid.appendChild(b);
